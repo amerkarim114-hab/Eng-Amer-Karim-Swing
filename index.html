@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0a0f1a">
+<title>أرجوحة المدينة — Eng Amer Karim</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:#070a12;color:#eaf2ff;font-family:"Segoe UI",Tahoma,system-ui,sans-serif;overflow:hidden}
+#app{height:100%;display:flex;flex-direction:column}
+header{display:flex;align-items:center;justify-content:space-between;padding:6px 12px;background:#0c1220;border-bottom:1px solid #1b2740;flex:0 0 auto}
+header .name{font-weight:800;color:#ffd166;font-size:15px}
+header .title{font-size:13px;color:#93a6c4}
+#stage{position:relative;flex:1 1 auto;min-height:0}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#hud{position:absolute;inset:0;pointer-events:none;padding:8px 12px;display:flex;justify-content:space-between;font-size:13px;font-weight:700;text-shadow:0 2px 6px #000}
+#hearts{color:#ff6b8a;font-size:16px;letter-spacing:2px}
+#overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(5,8,14,.9);text-align:center;padding:18px}
+#overlay.hide{display:none}
+#overlay h1{font-size:23px;color:#ffd166}
+#overlay p{font-size:14px;color:#c4d2e8;line-height:1.75;max-width:560px}
+.btn{cursor:pointer;border:0;border-radius:14px;padding:12px 28px;font-size:16px;font-weight:800;font-family:inherit;color:#1b1200;background:linear-gradient(180deg,#ffd166,#f2a71b);box-shadow:0 8px 22px rgba(242,167,27,.35)}
+footer{flex:0 0 auto;padding:5px 12px;font-size:11px;color:#5c7295;text-align:center;background:#060910;border-top:1px solid #121a29}
+</style>
+</head>
+<body>
+<div id="app">
+  <header><span class="name">Eng Amer Karim</span><span class="title">أرجوحة المدينة</span></header>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="hud"><div><span id="hearts">♥♥♥</span></div><div><span id="dist">0 م</span> · <span id="orbs">٠ / ١٢</span></div></div>
+    <div id="overlay">
+      <h1 id="ovTitle">أرجوحة المدينة</h1>
+      <p id="ovText">دوس باستمرار على الشاشة (أو مسافة) تمسك بالرافعة القريبة وتتأرجح، وسيب لما تكون طالع بسرعة. اجمع الكرات المضيئة واوصل لعلم النهاية.</p>
+      <button class="btn" id="ovBtn">اطلع فوق</button>
+      <p style="font-size:12px;color:#8ba0bd">كيبورد: مسافة = امسك/سيب · R إعادة</p>
+    </div>
+  </div>
+  <footer>تصميم وتطوير: Eng Amer Karim · لعبة أصلية</footer>
+</div>
+<script>
+(function(){
+"use strict";
+const cvs=document.getElementById('c'), ctx=cvs.getContext('2d');
+let W=960,H=540,DPR=1;
+function resize(){ const r=cvs.parentElement.getBoundingClientRect(); W=Math.max(320,Math.round(r.width)); H=Math.max(220,Math.round(r.height)); DPR=Math.min(1.5,window.devicePixelRatio||1); cvs.width=W*DPR; cvs.height=H*DPR; ctx.setTransform(DPR,0,0,DPR,0,0); }
+addEventListener('resize',resize);
+
+let AC=null; function ac(){ if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}} return AC; }
+function beep(f,d,ty,v,slide){ const a=ac(); if(!a)return; const o=a.createOscillator(),g=a.createGain(); o.type=ty||'sine'; o.frequency.value=f; if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(50,f*0.4),a.currentTime+d); g.gain.value=v||0.05; o.connect(g); g.connect(a.destination); const t=a.currentTime; o.start(t); g.gain.exponentialRampToValueAtTime(0.0001,t+d); o.stop(t+d+.03); }
+const SFX={grab:()=>beep(520,.09,'triangle',.05),release:()=>beep(760,.07,'triangle',.04),orb:()=>{beep(880,.1,'sine',.06);setTimeout(()=>beep(1180,.1,'sine',.05),70);},
+  fall:()=>beep(180,.3,'sawtooth',.07,true),win:()=>{[523,659,784,1046,1318].forEach((f,i)=>setTimeout(()=>beep(f,.18,'triangle',.06),i*110));}};
+
+const G={state:'menu',hearts:3,score:0,orbs:0,totalOrbs:0,dist:0,best:0,t:0,shake:0};
+const P={x:0,y:0,vx:0,vy:0,attached:null,rope:0,angle:0,alive:true};
+let anchors=[], orbs=[], finishX=5200, cam=0, parts=[], holding=false, swingT=0;
+
+function makeLevel(){
+  anchors=[]; orbs=[]; parts=[];
+  let x=380;
+  while(x<finishX-260){
+    anchors.push({x:x+ (Math.random()*60-30), y:120+Math.random()*90, swing:Math.random()*6});
+    x+= 250+Math.random()*130;
+  }
+  for(let i=1;i<anchors.length;i+=1){
+    if(i%1===0){ const a=anchors[i]; orbs.push({x:a.x+40, y:a.y+150+Math.random()*80, got:false}); }
+  }
+  G.totalOrbs=orbs.length;
+  P.x=140; P.y=H*0.55; P.vx=2.2; P.vy=0; P.attached=null; P.alive=true;
+  G.hearts=3; G.score=0; G.orbs=0; G.dist=0; cam=0; G.state='play';
+  document.getElementById('overlay').classList.add('hide');
+  updHUD();
+}
+function updHUD(){
+  document.getElementById('hearts').textContent='♥'.repeat(Math.max(0,G.hearts))+'♡'.repeat(Math.max(0,3-G.hearts));
+  document.getElementById('dist').textContent=Math.round(G.dist)+' م';
+  document.getElementById('orbsspan')?.remove();
+  document.getElementById('orbs').textContent=G.orbs+' / '+G.totalOrbs;
+}
+document.getElementById('ovBtn').onclick=()=>{ ac(); makeLevel(); };
+addEventListener('keydown',e=>{ if(e.code==='Space'){ holding=true; e.preventDefault(); } if(e.code==='KeyR'&&G.state==='play') makeLevel(); });
+addEventListener('keyup',e=>{ if(e.code==='Space') holding=false; });
+cvs.addEventListener('pointerdown',e=>{ e.preventDefault(); holding=true; });
+cvs.addEventListener('pointerup',e=>{ holding=false; });
+cvs.addEventListener('pointercancel',()=>{ holding=false; });
+cvs.addEventListener('pointerleave',()=>{ holding=false; });
+
+function nearestAnchor(){
+  let best=null, bd=1e9;
+  for(const a of anchors){
+    const d=Math.hypot(a.x-P.x,a.y-P.y);
+    if(d<330 && d<bd && a.x>P.x-40){ bd=d; best=a; }
+  }
+  return best;
+}
+function grab(){
+  if(P.attached) return;
+  const a=nearestAnchor();
+  if(!a) return;
+  P.attached=a; P.rope=Math.hypot(a.x-P.x,a.y-P.y); P.rope=Math.min(P.rope,300);
+  SFX.grab();
+}
+function release(){
+  if(!P.attached) return;
+  P.attached=null; SFX.release();
+}
+
+function update(dt){
+  G.t+=dt*60;
+  if(G.state!=='play') return;
+  if(holding) grab(); else release();
+
+  const g=0.62;
+  P.vy+=g;
+  // air drag
+  P.vx*=0.997; P.vy*=0.997;
+  P.x+=P.vx; P.y+=P.vy;
+
+  if(P.attached){
+    const a=P.attached;
+    const dx=P.x-a.x, dy=P.y-a.y; const d=Math.hypot(dx,dy)||0.001;
+    if(d>P.rope){
+      const nx=dx/d, ny=dy/d;
+      P.x=a.x+nx*P.rope; P.y=a.y+ny*P.rope;
+      const vr=P.vx*nx+P.vy*ny;
+      if(vr>0){ P.vx-=vr*nx*1.0; P.vy-=vr*ny*1.0; }
+    }
+    // pump: small tangential push while holding to keep momentum
+    const tx=-dy/d, ty=dx/d;
+    const dir = (P.vx*tx+P.vy*ty)>=0?1:-1;
+    P.vx += tx*dir*0.06; P.vy += ty*dir*0.06;
+    P.angle=Math.atan2(P.y-a.y,P.x-a.x);
+  }
+  // camera
+  const targetCam = Math.max(0, P.x - W*0.34);
+  cam += (targetCam-cam)*0.08;
+  G.dist=Math.max(G.dist, (P.x-140)/10);
+
+  // orbs
+  for(const o of orbs){
+    if(o.got) continue;
+    if(Math.hypot(o.x-P.x,o.y-P.y)<30){ o.got=true; G.orbs++; G.score+=50; SFX.orb(); for(let i=0;i<10;i++) parts.push({x:o.x,y:o.y,vx:(Math.random()-.5)*4,vy:(Math.random()-.5)*4,life:24,c:'#8affd6'}); updHUD(); }
+  }
+  // fall
+  if(P.y>H+140){
+    G.hearts--; SFX.fall(); updHUD();
+    if(G.hearts<=0){ G.state='lose'; document.getElementById('ovTitle').textContent='وقعت!'; document.getElementById('ovText').textContent='خلصت القلوب بعد '+Math.round(G.dist)+' متر. جرّب تاني — اسيب الحبل وانت طالع لفوق.'; document.getElementById('ovBtn').textContent='حاول تاني'; document.getElementById('overlay').classList.remove('hide'); return; }
+    P.x=Math.max(140,P.x-260); P.y=H*0.45; P.vx=2.4; P.vy=-2; P.attached=null;
+  }
+  // finish
+  if(P.x>finishX){
+    G.state='win'; SFX.win(); G.score+=Math.round(G.hearts*100);
+    document.getElementById('ovTitle').textContent='وصلت! 🏁';
+    document.getElementById('ovText').textContent='عدّيت المدينة كلها. الكرات: '+G.orbs+' / '+G.totalOrbs+' — القلوب الفاضلة: '+G.hearts+' — النقاط: '+G.score+'.';
+    document.getElementById('ovBtn').textContent='العب تاني'; document.getElementById('overlay').classList.remove('hide');
+  }
+  for(const p of parts){ p.x+=p.vx; p.y+=p.vy; p.vy+=0.15; p.life--; }
+  parts=parts.filter(p=>p.life>0);
+}
+
+function draw(){
+  // sky
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#0a1330'); g.addColorStop(.5,'#1b2c52'); g.addColorStop(1,'#3b2a4a');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // moon
+  ctx.fillStyle='rgba(255,240,200,.9)'; ctx.beginPath(); ctx.arc(W*0.82,H*0.14,30,0,7); ctx.fill();
+  // far skyline
+  for(let layer=0;layer<2;layer++){
+    const sp=0.25+layer*0.4, off=(cam*sp)%160;
+    ctx.fillStyle= layer===0? '#101a30':'#0b1425';
+    for(let i=-1;i<W/80+2;i++){
+      const bx=i*80-off, bh=(60+((i*53+layer*17)%7)*26);
+      ctx.fillRect(bx,H*0.62-bh+layer*40,64,bh+H);
+      ctx.fillStyle='rgba(255,220,150,.10)';
+      for(let wy=H*0.62-bh+10+layer*40;wy<H*0.62+layer*40;wy+=20) for(let wx=bx+8;wx<bx+56;wx+=16) ctx.fillRect(wx,wy,6,8);
+      ctx.fillStyle= layer===0? '#101a30':'#0b1425';
+    }
+  }
+  // anchors (cranes)
+  for(const a of anchors){
+    const sx=a.x-cam;
+    if(sx<-120||sx>W+120) continue;
+    ctx.strokeStyle='#2f4a74'; ctx.lineWidth=4;
+    ctx.beginPath(); ctx.moveTo(sx,a.y); ctx.lineTo(sx,a.y-30); ctx.lineTo(sx+26,a.y-46); ctx.stroke();
+    ctx.fillStyle='#ffd166'; ctx.beginPath(); ctx.arc(sx,a.y,6,0,7); ctx.fill();
+    ctx.strokeStyle='rgba(255,209,102,.25)'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.arc(sx,a.y,20+Math.sin(G.t*0.05+a.swing)*4,0,7); ctx.stroke();
+  }
+  // orbs
+  for(const o of orbs){
+    if(o.got) continue;
+    const sx=o.x-cam; if(sx<-40||sx>W+40) continue;
+    const bob=Math.sin(G.t*0.06+o.x*0.01)*6;
+    ctx.fillStyle='rgba(138,255,214,.2)'; ctx.beginPath(); ctx.arc(sx,o.y+bob,20,0,7); ctx.fill();
+    ctx.fillStyle='#8affd6'; ctx.beginPath(); ctx.arc(sx,o.y+bob,8,0,7); ctx.fill();
+  }
+  // finish flag
+  const fx=finishX-cam;
+  if(fx<W+80){
+    ctx.fillStyle='#e8eefc'; ctx.fillRect(fx,H*0.3,6,300);
+    ctx.fillStyle='#ff5470'; ctx.beginPath(); ctx.moveTo(fx+6,H*0.3); ctx.lineTo(fx+66,H*0.33); ctx.lineTo(fx+6,H*0.38); ctx.closePath(); ctx.fill();
+    ctx.fillStyle='#ffd166'; ctx.font='bold 14px Tahoma'; ctx.fillText('النهاية',fx-8,H*0.28);
+  }
+  // rope
+  if(P.attached){
+    const a=P.attached;
+    ctx.strokeStyle='rgba(220,235,255,.9)'; ctx.lineWidth=2.5;
+    ctx.beginPath(); ctx.moveTo(a.x-cam,a.y); ctx.lineTo(P.x-cam,P.y); ctx.stroke();
+  }
+  // player
+  const px=P.x-cam, py=P.y;
+  ctx.save(); ctx.translate(px,py);
+  ctx.fillStyle='#ff5470';
+  const flap=Math.sin(G.t*0.25)*6;
+  ctx.beginPath(); ctx.moveTo(-4,-6); ctx.lineTo(-26,flap); ctx.lineTo(-4,8); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#2b3a58'; ctx.beginPath(); ctx.ellipse(0,0,9,13,0,0,7); ctx.fill();
+  ctx.fillStyle='#f0c9a4'; ctx.beginPath(); ctx.arc(0,-14,8,0,7); ctx.fill();
+  ctx.fillStyle='#111a2b'; ctx.fillRect(-8,-20,16,5);
+  ctx.restore();
+  // particles
+  for(const p of parts){ ctx.globalAlpha=Math.max(0,p.life/24); ctx.fillStyle=p.c; ctx.beginPath(); ctx.arc(p.x-cam,p.y,3,0,7); ctx.fill(); }
+  ctx.globalAlpha=1;
+  // progress
+  const pw=W*0.5, pxs=(W-pw)/2;
+  ctx.fillStyle='rgba(0,0,0,.35)'; ctx.fillRect(pxs,14,pw,8);
+  ctx.fillStyle='#ffd166'; ctx.fillRect(pxs,14,pw*Math.min(1,P.x/finishX),8);
+  ctx.strokeStyle='rgba(255,255,255,.2)'; ctx.strokeRect(pxs,14,pw,8);
+  // hint
+  if(!P.attached && G.state==='play'){
+    ctx.fillStyle='rgba(255,255,255,.5)'; ctx.font='13px Tahoma'; ctx.textAlign='center';
+    ctx.fillText('دوس وامسك', W/2, H-24); ctx.textAlign='start';
+  }
+}
+let last=performance.now();
+function loop(now){ const dt=Math.min(0.05,(now-last)/1000); last=now; if(G.state==='play') update(dt); if(G.state==='menu'){ ctx.fillStyle='#070a12'; ctx.fillRect(0,0,W,H);} else draw(); requestAnimationFrame(loop); }
+resize(); P.x=140; P.y=H*0.5; requestAnimationFrame(loop);
+window.GAME={ get state(){return G.state;}, get hearts(){return G.hearts;}, get orbs(){return G.orbs;}, get total(){return G.totalOrbs;},
+  get dist(){return Math.round(G.dist);}, get attached(){return !!P.attached;}, get pos(){return {x:Math.round(P.x),y:Math.round(P.y)};},
+  start:makeLevel, hold:(v)=>{holding=v;}, anchors:()=>anchors.length };
+})();
+</script>
+</body>
+</html>
