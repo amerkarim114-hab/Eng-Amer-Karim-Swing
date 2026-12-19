@@ -59,7 +59,7 @@ let anchors=[], orbs=[], finishX=5200, cam=0, parts=[], holding=false, swingT=0;
 function makeLevel(){
   anchors=[]; orbs=[]; parts=[];
   let x=380;
-  while(x<finishX-260){
+  while(x<finishX-150){
     anchors.push({x:x+ (Math.random()*60-30), y:120+Math.random()*90, swing:Math.random()*6});
     x+= 250+Math.random()*130;
   }
@@ -149,7 +149,7 @@ function update(dt){
     P.x=Math.max(140,P.x-260); P.y=H*0.45; P.vx=2.4; P.vy=-2; P.attached=null;
   }
   // finish
-  if(P.x>finishX){
+  if(P.x>finishX-70){
     G.state='win'; SFX.win(); G.score+=Math.round(G.hearts*100);
     document.getElementById('ovTitle').textContent='وصلت! 🏁';
     document.getElementById('ovText').textContent='عدّيت المدينة كلها. الكرات: '+G.orbs+' / '+G.totalOrbs+' — القلوب الفاضلة: '+G.hearts+' — النقاط: '+G.score+'.';
